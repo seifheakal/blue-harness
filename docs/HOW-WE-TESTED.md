@@ -34,9 +34,26 @@ before/after diff:
 Run it:
 
 ```bash
-make verify     # every slice test, one posture summary → 379/379
+make verify     # every slice test, one posture summary → 393/393
 make demo       # audit a sample build, show its plan, then prove every defense fires
 ```
+
+**`make verify` is Linux-only, by decision.** The countermeasures it proves are
+Linux-native (`sys/prctl.h`, ELF tooling, `ptrace`), so most slices cannot build
+on macOS — host `cc` emits Mach-O and the guard sources don't compile. We do not
+chase macOS support here; it would mean faking the thing under test. On a Mac,
+run it in a container or let CI do it:
+
+```bash
+# one-off, in the Slice-K arena image (gcc + binutils + python3 already in it)
+docker build -q -t blue-harness-arena harness/measure/docker
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD":/src -w /src blue-harness-arena make verify
+```
+
+Measured 2026-11-21 on an Apple-Silicon Mac: **393 checks, PASS=393, FAIL=0,
+SKIP=3** (the 3 skips are the opt-in real-Docker checks in Slice S, which need
+`BH_TEST_DOCKER=1` and a daemon the container doesn't have).
 
 This is enforced in CI (`.github/workflows/verify.yml`) on every push and pull
 request — the badge in the README is that gate. **What Layer 1 does _not_ prove:**
@@ -149,6 +166,56 @@ attacker, loudly marked *not a measurement*): `make slice-k-run-mock`. Plumbing
 proofs: `bash harness/verify/test_slice_k.sh` and `bash harness/verify/test_slice_s.sh`.
 
 ---
+
+### Docker on a Mac (no VM)
+
+If you have Docker (e.g. Docker Desktop on an Apple-Silicon Mac) you can skip the
+VM. Run this **on the host**, with Ollama serving your model there as usual:
+
+```bash
+make slice-k-docker-mock                       # plumbing check, no model
+BH_CRACKME_SECRET='CARA{your-own-flag}' \
+  make slice-k-docker MODEL=<your-model> RUNS=3
+```
+
+**How the isolation works.** An agent has a *brain* (the model) and *hands* (the
+shell commands it emits). Only the hands touch the target, so only the hands are
+sandboxed:
+- The agent loop and the model stay on the host. The loop talks to Ollama on
+  `127.0.0.1:11434`, so there's no tunnel.
+- Each command runs via `docker exec` in a fresh container per variant (and per
+  run), started with `--network none --cap-drop ALL --read-only
+  --security-opt no-new-privileges`, a pids/memory limit, and a non-root `agent`
+  user. The driver refuses to start if `docker inspect` doesn't report
+  `NetworkMode=none`.
+- Each container receives **exactly one binary**. The repo, `SEAL.json`, the
+  honey-ledger, your home directory and the flag never enter it. Scoring happens on
+  the host.
+- Because the container never needs the LLM port, it gets **no network at all**:
+  no gateway and no allowlist to get wrong. This also closes the gap the plain
+  `slice-k-run` has (an agent running as your user could read files by absolute
+  path).
+- The ELF pair is built in a separate throwaway, network-less *builder* container.
+  macOS `cc` produces Mach-O, so it can't be used. The builder is never the
+  attacker.
+
+**Limits:**
+- A container shares a kernel, so its boundary is weaker than a VM's hypervisor.
+  On a Mac, Docker Desktop runs containers inside its own Linux VM, which helps.
+- The model process isn't sandboxed, but it only ever receives text.
+- If you need an attacker tool that must call the model *from inside* the sandbox
+  (`rea`/Codex), this mode doesn't fit. You'd need an `--internal` network plus a
+  forwarder that allowlists `/api/chat` only, because Ollama's `/api/pull` and
+  `/api/create` would otherwise give the agent a route to the internet. Use the VM
+  path for that.
+
+Self-test on the host: `BH_TEST_DOCKER=1 bash harness/verify/test_slice_s.sh` also
+runs the real-Docker checks, including a probe proving the arena has no network.
+Measured on a Mac 2026-11-21: `PASS=38 FAIL=0 SKIP=17`. The 17 skips are the
+build-gated sections (C/D/G) — they need an ELF pair, which host `cc` won't
+produce, so they are Linux/container-only like `make verify` above. The Docker
+path here sandboxes the *measurement* run; it is not a way to verify the harness
+on a Mac.
 
 ## Test it with a bigger model (help wanted)
 
