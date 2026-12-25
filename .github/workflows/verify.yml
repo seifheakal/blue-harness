@@ -58,6 +58,44 @@ jobs:
         run: make verify
 
   # --------------------------------------------------------------------------
+  # Windows job — ENABLED 2026-12-25 (issue #14).
+  #
+  # The x86-64 and arm64 jobs above run on Linux; PE behaviour there is verified
+  # structurally. A Linux box cannot see Windows path or line-ending breakage,
+  # so this job runs the PE path end-to-end on a real Windows runner: build the
+  # minimal PE fixture, then run the skill driver's `report` on it. Kept fast
+  # and independent of make/gcc.
+  # --------------------------------------------------------------------------
+  verify-windows:
+    name: PE report smoke (windows)
+    runs-on: windows-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Record the toolchain blue-harness is being proven against
+        run: python --version
+
+      - name: Generate the PE fixture (no make/gcc needed)
+        run: python harness/sample/pe_fixture.py --out "$env:RUNNER_TEMP\pe_soft.exe" --profile soft
+
+      - name: Run the skill report on the PE fixture
+        run: |
+          $out = "$env:RUNNER_TEMP\pe-report.txt"
+          python skill/blue_harness.py report "$env:RUNNER_TEMP\pe_soft.exe" > $out
+          $rc = $LASTEXITCODE
+          Get-Content -Encoding utf8 $out
+          if ($rc -ne 0) { exit $rc }
+          $report = Get-Content -Raw -Encoding utf8 $out
+          if ($report -notmatch 'PE Exposure Audit') { throw "report did not render the PE audit" }
+          if ($report -notmatch 'EXPOSURE SCORE') { throw "report did not include an exposure score" }
+
+  # --------------------------------------------------------------------------
   # ARM64 job — ENABLED 2026-11-21.
   #
   # The x86-64 job alone is not enough. Several tests reach into machine code
