@@ -817,7 +817,23 @@ def cmd_install(args):
     return 0
 
 
+def _force_utf8_stdio():
+    """Make stdout/stderr UTF-8 so piped/redirected output works on Windows.
+
+    When stdout is a pipe or a file on Windows, Python defaults to the ANSI code
+    page (e.g. cp1252), which cannot encode the '→'/'—' the reports print, so
+    the process would die with UnicodeEncodeError. Windows consoles are already
+    UTF-8 via PEP 528; reconfiguring covers the redirected case (CI, `> file`).
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv=None):
+    _force_utf8_stdio()
     ap = argparse.ArgumentParser(
         prog="blue-harness",
         description="Drive the blue-harness harness: audit a build, recommend and apply hardening.")

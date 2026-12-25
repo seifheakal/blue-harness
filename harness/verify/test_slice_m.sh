@@ -51,6 +51,13 @@ grep -qi "server-side" "$WORK/r_pe.txt" && ok "report surfaces the server-side S
 # must NOT claim an ELF-only build-time guard was applicable here
 grep -qi "bh_guards.c\|PTRACE_TRACEME\|core-dump suppression guard" "$WORK/r_pe.txt" \
     && bad "PE report leaked an ELF-only hardening recommendation" || ok "no ELF-only hardening claimed on PE"
+# Windows pipes default to the ANSI code page (cp1252), which cannot encode the
+# '→' in the PE report. Emulate that locale and assert the report still renders
+# (the driver reconfigures stdout/stderr to UTF-8).
+PYTHONIOENCODING=cp1252 $CARA report "$PE" > "$WORK/r_pe_cp1252.txt" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && grep -q "PE Exposure Audit" "$WORK/r_pe_cp1252.txt" \
+    && ok "report survives a cp1252 stdout (Windows pipe default)" \
+    || bad "report fails when stdout is cp1252 (rc=$rc)"
 $CARA recommend "$PE" > "$WORK/rec_pe.txt" 2>&1
 grep -q "\[PE\]" "$WORK/rec_pe.txt" && ok "recommend labels the PE format" || bad "recommend didn't mark PE"
 
